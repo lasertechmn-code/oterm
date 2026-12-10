@@ -12,7 +12,6 @@ from pydantic_ai import (
 )
 from pydantic_ai.messages import (
     ModelMessage,
-    RetryPromptPart,
     ToolCallPart,
     ToolReturnPart,
 )
@@ -240,7 +239,7 @@ class TestRegenerateHappyPath:
             messages: list[ModelMessage], info: AgentInfo
         ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
             if any(
-                isinstance(p, RetryPromptPart)
+                isinstance(p, ToolReturnPart) and p.outcome == "retried"
                 for m in messages
                 if isinstance(m, ModelRequest)
                 for p in m.parts

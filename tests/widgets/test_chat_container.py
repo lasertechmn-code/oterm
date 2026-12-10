@@ -6,9 +6,9 @@ from pathlib import Path
 import pytest
 from pydantic_ai import Agent
 from pydantic_ai.messages import (
+    CompactionPart,
     ModelMessage,
     ModelResponse,
-    SystemPromptPart,
     TextPart,
     TextPartDelta,
 )
@@ -1811,7 +1811,7 @@ class TestThinkingViaResponseTask:
         ) -> AsyncIterator[str | dict[int, DeltaToolCall]]:
             already_retried = any(
                 getattr(m, "parts", None)
-                and any(getattr(p, "part_kind", "") == "retry-prompt" for p in m.parts)
+                and any(getattr(p, "outcome", "") == "retried" for p in m.parts)
                 for m in messages
             )
             if already_retried:
@@ -2551,7 +2551,7 @@ def _summaries(container: ChatContainer) -> list[str]:
         part.content
         for message in container.pydantic_history
         for part in getattr(message, "parts", [])
-        if isinstance(part, SystemPromptPart)
+        if isinstance(part, CompactionPart)
     ]
 
 

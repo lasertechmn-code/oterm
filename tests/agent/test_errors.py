@@ -227,6 +227,23 @@ class TestRebuildAgent:
         assert container._agent_error is not None
         assert "not configured" in container._agent_error
 
+    def test_tool_that_fails_to_build_is_deferred(self, monkeypatch):
+        """A saved chat whose tool can't be built still opens; the error waits for send."""
+        import oterm.app.widgets.chat as chat_module
+
+        def broken():
+            raise ValueError("tool exploded")
+
+        monkeypatch.setattr(
+            chat_module,
+            "capability_defs",
+            [{"name": "broken", "description": "d", "factory": broken}],
+        )
+        cm = ChatModel(model="llama3", provider="ollama", tools=["broken"])
+        container = ChatContainer(chat_model=cm, messages=[])
+        assert container.agent is None
+        assert container._agent_error == "tool exploded"
+
 
 class TestStreamAgentGuards:
     async def test_stream_agent_raises_when_agent_is_none(self, app_config):

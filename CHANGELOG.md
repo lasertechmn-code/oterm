@@ -5,6 +5,13 @@
 ### Changed
 
 - Locked `fastmcp-slim` 4.1.4, `filelock` 4.2.4, `opentelemetry-api` 1.45.1, `logfire` 5.4.0, `virtualenv` 21.15.0, `authlib` 1.9.2, `msgpack` 1.2.4, `pyasn1` 0.6.5, `joserfc` 1.8.0 and `dnspython` 2.9.2.
+- `pydantic-ai-slim` bumped to 2.80.0, `pydantic-ai-harness` to 0.80.0 and `pydantic` to 2.14.4.
+
+### Fixed
+
+- The `filesystem` tool works: it runs in a workspace at the directory oterm was started from, `WindowsWorkspace` on Windows and `LocalWorkspace` elsewhere. Before, every message in a chat using it failed for lack of a workspace.
+- On Windows, oterm no longer crashes on startup when a saved chat uses the `filesystem` tool.
+- A tool that fails to build no longer crashes oterm; the chat opens and shows the error when you send a message.
 
 ## [0.26.1] - 2026-10-21
 

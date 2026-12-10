@@ -7,7 +7,6 @@ from pathlib import Path
 
 from pydantic_ai import Tool as PydanticTool
 from pydantic_ai.capabilities import WebFetch, WebSearch
-from pydantic_ai_harness import FileSystem
 from pydantic_ai_harness.memory import Memory, SqliteMemoryStore
 
 from oterm.tools.capabilities import capability_defs
@@ -79,10 +78,57 @@ class TestCapabilityDefs:
         assert isinstance(capability, Memory)
         assert isinstance(capability.store, SqliteMemoryStore)
 
-    def test_filesystem_rooted_at_cwd(self):
-        capability = _def("filesystem")["factory"]()
-        assert isinstance(capability, FileSystem)
-        assert capability.root_dir == Path.cwd()
+    def test_filesystem_works_in_the_launch_directory(self, tmp_path, monkeypatch):
+        """File tools run in a workspace at the directory oterm was started from."""
+        from pydantic_ai import Agent
+        from pydantic_ai.messages import (
+            ModelResponse,
+            TextPart,
+            ToolCallPart,
+            ToolReturnPart,
+        )
+        from pydantic_ai.models.function import FunctionModel
+
+        (tmp_path / "notes.txt").write_text("hello from oterm")
+        monkeypatch.chdir(tmp_path)
+
+        def model(messages, info):
+            if len(messages) > 1:
+                return ModelResponse(parts=[TextPart("done")])
+            return ModelResponse(
+                parts=[
+                    ToolCallPart("read_file", {"path": "notes.txt"}, "inside"),
+                    ToolCallPart("read_file", {"path": "../escape.txt"}, "outside"),
+                ]
+            )
+
+        agent = Agent(
+            FunctionModel(model), capabilities=[_def("filesystem")["factory"]()]
+        )
+        returns = {
+            p.tool_call_id: p
+            for m in agent.run_sync("go").all_messages()
+            for p in m.parts
+            if isinstance(p, ToolReturnPart)
+        }
+        assert returns["inside"].outcome == "success"
+        assert "hello from oterm" in str(returns["inside"].content)
+        assert returns["outside"].outcome == "retried"
+        assert "outside" in str(returns["outside"].content)
+
+    def test_windows_uses_the_windows_workspace(self, monkeypatch):
+        import oterm.tools.capabilities as module
+
+        monkeypatch.setattr(module, "sys", types.SimpleNamespace(platform="win32"))
+        monkeypatch.setattr(module, "WindowsWorkspace", lambda d: ("windows", d))
+        assert module._workspace(Path("here")) == ("windows", Path("here"))
+
+    def test_other_platforms_use_the_local_workspace(self, monkeypatch):
+        import oterm.tools.capabilities as module
+
+        monkeypatch.setattr(module, "sys", types.SimpleNamespace(platform="linux"))
+        monkeypatch.setattr(module, "LocalWorkspace", lambda d: ("local", d))
+        assert module._workspace(Path("here")) == ("local", Path("here"))
 
     def test_speak_registered_when_package_is_importable(self, monkeypatch):
         assert _reload_with_speak(monkeypatch, importable=True)[-1] == "speak"

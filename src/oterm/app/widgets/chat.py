@@ -26,14 +26,14 @@ from pydantic_ai import Tool as PydanticTool
 from pydantic_ai.capabilities import AbstractCapability
 from pydantic_ai.exceptions import ModelHTTPError
 from pydantic_ai.messages import (
+    ERROR_OUTCOMES,
     BinaryImage,
+    CompactionPart,
     FilePart,
     FunctionToolResultEvent,
     ModelMessage,
     NativeToolCallPart,
     NativeToolReturnPart,
-    RetryPromptPart,
-    SystemPromptPart,
     ThinkingPart,
     ToolCallPart,
     ToolReturnPart,
@@ -232,8 +232,8 @@ class ChatContainer(Widget):
 
     def _rebuild_agent(self) -> None:
         """(Re)build the agent for the current chat_model. Defers errors to send time."""
-        tools, toolsets, capabilities = _resolve_tools(self.chat_model.tools)
         try:
+            tools, toolsets, capabilities = _resolve_tools(self.chat_model.tools)
             self.agent = get_agent(
                 provider=self.chat_model.provider,
                 model=self.chat_model.model,
@@ -283,8 +283,7 @@ class ChatContainer(Widget):
         | ToolCallPart
         | NativeToolCallPart
         | ToolReturnPart
-        | NativeToolReturnPart
-        | RetryPromptPart,
+        | NativeToolReturnPart,
         Any,
     ]:
         if self.agent is None:
@@ -292,7 +291,7 @@ class ChatContainer(Widget):
 
         self._stream_usage = RunUsage()
         self._context_used = 0
-        system_prompts_before = _system_prompts(self.pydantic_history)
+        summaries_before = _summaries(self.pydantic_history)
         # Some providers (notably OpenAI Responses image_generation) emit the
         # same image twice under one vendor part id: as a partial-image event
         # and again when the call completes. Dedupe by FilePart.id.
@@ -346,24 +345,17 @@ class ChatContainer(Widget):
                         async for event in tools_stream:
                             if not isinstance(event, FunctionToolResultEvent):
                                 continue
-                            if isinstance(event.part, ToolReturnPart):
-                                yield event.part
-                            elif isinstance(  # pragma: no branch
-                                event.part, RetryPromptPart
-                            ):
+                            if event.part.outcome in ERROR_OUTCOMES:
                                 log.error(
                                     f"Tool {event.part.tool_name!r} failed: "
-                                    f"{event.part.model_response()}"
+                                    f"{event.part.model_response_str()}"
                                 )
-                                yield event.part
+                            yield event.part
             if run.result is not None:  # pragma: no branch
                 self.pydantic_history = list(run.result.all_messages())
                 self._stream_usage = run.result.usage
                 self._context_used = run.result.response.usage.total_tokens
-                # oterm sends its system prompt as instructions and none of its
-                # capabilities add system prompts, so a new system prompt in the
-                # history is a summary from the summarize capability.
-                if _system_prompts(self.pydantic_history) - system_prompts_before:
+                if _summaries(self.pydantic_history) - summaries_before:
                     self.app.notify(
                         "Older messages were summarized to fit the context window."
                     )
@@ -507,6 +499,10 @@ class ChatContainer(Widget):
                     await item.append_text(delta)
                 case ToolCallPart() | NativeToolCallPart():
                     await item.add_tool_call(piece)
+                case ToolReturnPart(outcome=outcome) if outcome in ERROR_OUTCOMES:
+                    item.update_tool_result(
+                        piece.tool_call_id, f"error: {piece.model_response_str()}"
+                    )
                 case ToolReturnPart() | NativeToolReturnPart():
                     item.update_tool_result(piece.tool_call_id, piece.content)
                     contents = (
@@ -518,10 +514,6 @@ class ChatContainer(Widget):
                         if isinstance(content, BinaryImage):
                             await item.add_image(content.data)
                             reply_images.append(base64.b64encode(content.data).decode())
-                case RetryPromptPart():
-                    item.update_tool_result(
-                        piece.tool_call_id, f"error: {piece.model_response()}"
-                    )
                 case FilePart(content=BinaryImage(data=data)):
                     await item.add_image(data)
                     reply_images.append(base64.b64encode(data).decode())
@@ -1126,13 +1118,14 @@ class UsageStatus(Static):
         self.update("  ".join(parts))
 
 
-def _system_prompts(messages: list[ModelMessage]) -> set[str]:
+def _summaries(messages: list[ModelMessage]) -> set[str | None]:
+    """Summaries written into the history, i.e. by the summarize capability."""
     return {
         part.content
         for message in messages
         if isinstance(message, ModelRequest)
         for part in message.parts
-        if isinstance(part, SystemPromptPart)
+        if isinstance(part, CompactionPart)
     }
 
 

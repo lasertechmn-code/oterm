@@ -1,11 +1,19 @@
 import os
+import sys
 from dataclasses import replace
 from functools import cache
 from importlib import import_module
 from importlib.util import find_spec
 from pathlib import Path
 
-from pydantic_ai.capabilities import AbstractCapability, WebFetch, WebSearch
+from pydantic_ai.capabilities import (
+    AbstractCapability,
+    CombinedCapability,
+    LocalWorkspace,
+    WebFetch,
+    WebSearch,
+    WindowsWorkspace,
+)
 from pydantic_ai.settings import ModelSettings
 from pydantic_ai_harness import FileSystem
 from pydantic_ai_harness.compaction import SummarizingCompaction
@@ -30,8 +38,16 @@ def _memory() -> AbstractCapability[None]:
     )
 
 
+def _workspace(working_dir: Path) -> LocalWorkspace[None]:
+    # LocalWorkspace is POSIX-only; Windows has its own host backend.
+    if sys.platform == "win32":
+        return WindowsWorkspace(working_dir)
+    return LocalWorkspace(working_dir)
+
+
 def _filesystem() -> AbstractCapability[None]:
-    return FileSystem(root_dir=Path.cwd())
+    # FileSystem works through the run's workspace and is rooted at its working directory.
+    return CombinedCapability([_workspace(Path.cwd()), FileSystem()])
 
 
 def _summarize() -> AbstractCapability[None]:
